@@ -75,6 +75,7 @@ body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
 <div class="bar"><i id="fill"></i></div>
 <div class="row">
 <button id="rec">Turn on camera</button>
+<button id="camoff" hidden>Turn off camera</button>
 <label class="btn">Open phone camera<input id="shoot" type="file" accept="video/*" capture="user" hidden></label>
 <label class="btn">Add a picture<input id="pic" type="file" accept="image/*" hidden></label>
 <label class="btn">Add a video<input id="file" type="file" accept="video/*" hidden></label>
@@ -122,7 +123,7 @@ const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&!(view&&!e
 async function camera(){
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',aspectRatio:1},audio:true});
-    $('live').srcObject=stream;$('rec').textContent='Hold to record';
+    $('live').srcObject=stream;$('rec').textContent='Hold to record';$('camoff').hidden=false;
   }catch(e){$('rec').hidden=true;say('In-page recording is blocked here. Tap “Open phone camera” instead.')}
 }
 function tick(){
@@ -182,7 +183,7 @@ async function setUser(u){
   const uid=u?.id||null;if(started&&uid===lastUid)return;started=true;lastUid=uid;
   me=u;myProf=null;follows=new Set();
   $('auth').hidden=!!u;$('app').hidden=!u;document.body.classList.toggle('out',!u);
-  if(!u){view=null;vp=null;$('pview').classList.remove('open');document.body.style.overflow='';full(false)}
+  if(!u){view=null;vp=null;$('pview').classList.remove('open');document.body.style.overflow='';full(false);stopCamera()}
   if(u){
     const r=await sb.from('profiles').select('*').eq('id',u.id).maybeSingle();
     myProf=r.data;if(r.error)say('Couldn’t load your profile: '+r.error.message);
@@ -227,6 +228,16 @@ $('saveProfile').onclick=async()=>{
   }catch(e){say(e.code==='23505'&&/username/i.test(e.message||'')?'That username is taken.':'Couldn’t save: '+(e.message||'try again'))}
   $('saveProfile').disabled=false;
 };
+// ---- camera off ----
+function stopCamera(){
+  cancelAnimationFrame(raf);
+  if(mr){discard=true;try{mr.stop()}catch(e){}mr=null;used=0;$('fill').style.width=0;if(!blob&&!pic)$('post').hidden=true}
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  if(!blob&&!pic)$('live').srcObject=null;
+  $('rec').textContent='Turn on camera';$('camoff').hidden=true;
+}
+$('camoff').onclick=()=>{stopCamera();say('Camera off.')};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)stopCamera()});
 // ---- pictures ----
 let pic=null;
 function clearPic(){pic=null;$('pvimg').hidden=true;$('pvimg').removeAttribute('src');$('live').hidden=false}
