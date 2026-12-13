@@ -40,6 +40,12 @@ article p{margin:10px 4px}
 #auth input,#auth .row{width:100%;margin:6px 0}
 input[type=password]{font:inherit;border:0;border-radius:99px;padding:12px 18px;background:var(--card);color:var(--ink);width:100%}
 .on{background:var(--pop)!important;color:#fff!important}
+#pview{position:fixed;inset:0;z-index:8;overflow-y:auto;background:var(--bg);transform:translateY(-100%);visibility:hidden;transition:transform .35s ease,visibility 0s .35s;padding:calc(12px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px))}
+#pview.open{transform:none;visibility:visible;transition:transform .35s ease}
+#pview .inner{max-width:440px;margin:auto}
+#pcard{display:flex;gap:14px;align-items:center;margin:16px 0}
+#pcard .avatar{width:84px;height:84px}
+@media(prefers-reduced-motion:reduce){#pview,#pview.open{transition:none}}
 </style>
 </head>
 <body>
@@ -77,14 +83,16 @@ input[type=password]{font:inherit;border:0;border-radius:99px;padding:12px 18px;
 </div>
 <div class="row" id="tabs" style="margin-top:16px"><button id="tAll" class="on">All</button><button id="tFol">Following</button><button id="refresh">Refresh</button><button id="watch">Swipe</button></div>
 <button id="close" hidden>Close feed</button>
-<section id="pview" hidden style="margin-top:16px;padding:16px;border-radius:24px;background:var(--card)">
-<button id="pback">← Back</button>
-<div class="authorline" style="margin-top:12px"><img id="pvAv" class="avatar" alt="" style="width:64px;height:64px"><div><strong id="pvName"></strong><div id="pvBio"></div><div id="pvStats"></div></div></div>
-<div class="row" style="margin-top:10px"><button id="pvFol">Follow</button><button id="pvBlock">Block</button></div>
-</section>
 <p class="muted" id="empty" hidden>No loops yet.</p>
 <section id="feed"></section>
 </main>
+<section id="pview" aria-label="Creator profile"><div class="inner">
+<button id="pback">▲ Close</button>
+<div id="pcard"><img id="pvAv" class="avatar" alt=""><div><strong id="pvName"></strong><div id="pvBio"></div><div id="pvStats"></div></div></div>
+<div class="row"><button id="pvFol">Follow</button><button id="pvBlock">Block</button></div>
+<div id="pfeed"></div>
+<p class="muted" id="pempty" hidden>No loops yet.</p>
+</div></section>
 <p id="msg" role="status"></p>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
 <script>
@@ -105,7 +113,7 @@ async function up(bucket,file,type){
   if(r.error)throw r.error;
   return sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
 }
-const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting?e.target.play().catch(()=>{}):e.target.pause()),{threshold:.6});
+const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&!(view&&!e.target.closest('#pview'))?e.target.play().catch(()=>{}):e.target.pause()),{threshold:.6});
 
 async function camera(){
   try{
@@ -235,26 +243,26 @@ async function load(){
     const f=await sb.from('follows').select('followee').eq('follower',me.id);follows=new Set((f.data||[]).map(x=>x.followee));
     const b=await sb.from('blocks').select('blocked').eq('blocker',me.id);blocked=new Set((b.data||[]).map(x=>x.blocked));
   }else{follows=new Set();blocked=new Set()}
-  if(view){render();return viewProfile(view)}
-  render();
+  render();if(view)loadProfile();
 }
 function render(){
-  $('feed').textContent='';cards.clear();
-  const list=all.filter(p=>!blocked.has(p.user_id)&&(view?p.user_id===view:(tab==='all'||follows.has(p.user_id))));$('tabs').hidden=!!view;
+  $('feed').textContent='';cards.forEach((c,k)=>{if(k[0]==='f')cards.delete(k)});
+  const list=all.filter(p=>!blocked.has(p.user_id)&&(tab==='all'||follows.has(p.user_id)));
   list.forEach(p=>$('feed').append(mk(p)));
   $('empty').hidden=list.length>0;
   $('tAll').classList.toggle('on',tab==='all');$('tFol').classList.toggle('on',tab==='fol');
+  renderProfileFeed();
 }
 $('tAll').onclick=()=>{tab='all';render()};
 $('tFol').onclick=()=>{if(!me)return say('Log in to follow creators.');tab='fol';render()};
 $('refresh').onclick=load;
 const need=()=>me?true:(say('Log in first.'),false);
-function mk(p){
+function mk(p,pf){
   const a=document.createElement('article');
   a.innerHTML='<div class="authorline"><img class="avatar" alt=""><span class="an"></span></div><div class="stage"><video muted loop playsinline></video><span class="count">0 loops</span></div><p class="cap"></p><div class="row"><button class="lk"></button><button class="cm"></button><button class="fl"></button><button class="sn">Sound on</button><button class="rp">Report</button><button class="bl">Block</button><button class="dl">Delete</button></div><div class="cbox" hidden><div class="clist"></div><div class="row cin"><input type="text" class="ci" maxlength="200" placeholder="Add a comment" aria-label="Comment"><button class="cs">Send</button></div></div>';
   const q=x=>a.querySelector(x),v=q('video'),like=q('.lk'),cm=q('.cm'),fl=q('.fl'),snd=q('.sn'),rp=q('.rp'),bl=q('.bl'),del=q('.dl'),box=q('.cbox'),list=q('.clist'),ci=q('.ci');
   const own=()=>me&&p.user_id===me.id;
-  q('.authorline').style.cursor='pointer';q('.authorline').onclick=()=>viewProfile(p.user_id);
+  q('.authorline').style.cursor='pointer';q('.authorline').onclick=()=>{if(view!==p.user_id)viewProfile(p.user_id)};
   let n=0;v.src=p.video_url;loopSix(v,()=>{n++;q('.count').textContent=n+(n===1?' loop':' loops')});io.observe(v);
   q('.cap').textContent=p.caption;
   a.refresh=()=>{
@@ -294,9 +302,9 @@ function mk(p){
     if(del.textContent==='Delete')return del.textContent='Tap again to delete';
     const r=await sb.from('posts').delete().eq('id',p.id);if(r.error)return say(r.error.message);
     const path=(p.video_url.split('/videos/')[1]||'');if(path)sb.storage.from('videos').remove([path]);
-    all=all.filter(z=>z.id!==p.id);cards.delete(p.id);a.remove();if(!$('feed').children.length)full(false);
+    all=all.filter(z=>z.id!==p.id);render();if(!$('feed').children.length)full(false);
   };
-  cards.set(p.id,a);a.refresh();return a;
+  cards.set((pf?'p':'f')+p.id,a);a.refresh();return a;
 }
 async function toggleFollow(id){
   if(!need())return;const has=follows.has(id);
@@ -316,8 +324,20 @@ async function toggleBlock(id,btn){
   say(has?'Unblocked.':'Blocked. You won’t see their loops or comments.');
   render();showProfile();
 }
-async function viewProfile(id){
-  view=id;vp=null;$('pview').hidden=false;window.scrollTo(0,0);render();showProfile();
+function renderProfileFeed(){
+  $('pfeed').textContent='';cards.forEach((c,k)=>{if(k[0]==='p')cards.delete(k)});
+  if(!view)return;
+  const list=all.filter(p=>p.user_id===view&&!blocked.has(p.user_id));
+  list.forEach(p=>$('pfeed').append(mk(p,true)));
+  $('pempty').hidden=list.length>0||!vp;
+}
+function viewProfile(id){
+  view=id;vp=null;const pv=$('pview');pv.classList.add('open');pv.scrollTop=0;document.body.style.overflow='hidden';
+  $('feed').querySelectorAll('video').forEach(v=>v.pause());
+  renderProfileFeed();showProfile();loadProfile();
+}
+async function loadProfile(){
+  const id=view;if(!id)return;
   const [pr,fw,ps]=await Promise.all([
     sb.from('profiles').select('*').eq('id',id).maybeSingle(),
     sb.from('follows').select('follower',{count:'exact',head:true}).eq('followee',id),
@@ -326,12 +346,12 @@ async function viewProfile(id){
   (ps.data||[]).forEach(x=>{if(!all.some(a=>a.id===x.id))all.push(x)});
   all.sort((a,b)=>a.created_at<b.created_at?1:-1);
   vp={pr:pr.data,followers:fw.count||0};
-  render();showProfile();
+  renderProfileFeed();showProfile();
 }
 function showProfile(){
-  $('empty').textContent=view&&blocked.has(view)?'You blocked this user.':'No loops yet.';
   if(!view)return;
-  if(!vp){$('pvName').textContent='Loading…';return}
+  $('pempty').textContent=blocked.has(view)?'You blocked this user.':'No loops yet.';
+  if(!vp){$('pvName').textContent='Loading…';$('pvBio').textContent='';$('pvStats').textContent='';$('pvAv').src=NOAV;return}
   const pr=vp.pr,n=all.filter(p=>p.user_id===view).length,isMe=me&&view===me.id;
   $('pvAv').src=av(pr);$('pvName').textContent=nm(pr);$('pvBio').textContent=pr?.bio||'';
   $('pvStats').textContent=n+' loops · '+vp.followers+' followers';
@@ -340,7 +360,11 @@ function showProfile(){
 }
 $('pvFol').onclick=()=>toggleFollow(view);
 $('pvBlock').onclick=()=>toggleBlock(view,$('pvBlock'));
-$('pback').onclick=()=>{view=null;vp=null;$('pview').hidden=true;render();showProfile()};
+$('pback').onclick=()=>{
+  view=null;vp=null;$('pview').classList.remove('open');document.body.style.overflow='';
+  setTimeout(()=>{if(!view)renderProfileFeed()},400);
+  $('feed').querySelectorAll('video').forEach(v=>{io.unobserve(v);io.observe(v)});
+};
 load();
 </script>
 </body>
