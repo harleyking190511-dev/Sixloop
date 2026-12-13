@@ -40,6 +40,7 @@ article p{margin:10px 4px}
 #auth input,#auth .row{width:100%;margin:6px 0}
 input[type=password]{font:inherit;border:0;border-radius:99px;padding:12px 18px;background:var(--card);color:var(--ink);width:100%}
 .on{background:var(--pop)!important;color:#fff!important}
+#live.mirror{transform:scaleX(-1)}
 .stage img{width:100%;height:100%;object-fit:cover;display:block}
 body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
 #pview{position:fixed;inset:0;z-index:8;overflow-y:auto;background:var(--bg);transform:translateY(-100%);visibility:hidden;transition:transform .35s ease,visibility 0s .35s;padding:calc(12px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px))}
@@ -123,7 +124,7 @@ const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&!(view&&!e
 async function camera(){
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',aspectRatio:1},audio:true});
-    $('live').srcObject=stream;$('rec').textContent='Hold to record';$('camoff').hidden=false;
+    $('live').srcObject=stream;$('rec').textContent='Hold to record';$('camoff').hidden=false;syncMirror();
   }catch(e){$('rec').hidden=true;say('In-page recording is blocked here. Tap “Open phone camera” instead.')}
 }
 function tick(){
@@ -228,13 +229,16 @@ $('saveProfile').onclick=async()=>{
   }catch(e){say(e.code==='23505'&&/username/i.test(e.message||'')?'That username is taken.':'Couldn’t save: '+(e.message||'try again'))}
   $('saveProfile').disabled=false;
 };
+// ---- mirror the live selfie view (recordings stay unmirrored) ----
+function syncMirror(){$('live').classList.toggle('mirror',!!$('live').srcObject)}
+['loadedmetadata','emptied'].forEach(ev=>$('live').addEventListener(ev,syncMirror));
 // ---- camera off ----
 function stopCamera(){
   cancelAnimationFrame(raf);
   if(mr){discard=true;try{mr.stop()}catch(e){}mr=null;used=0;$('fill').style.width=0;if(!blob&&!pic)$('post').hidden=true}
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
   if(!blob&&!pic)$('live').srcObject=null;
-  $('rec').textContent='Turn on camera';$('camoff').hidden=true;
+  $('rec').textContent='Turn on camera';$('camoff').hidden=true;syncMirror();
 }
 $('camoff').onclick=()=>{stopCamera();say('Camera off.')};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)stopCamera()});
