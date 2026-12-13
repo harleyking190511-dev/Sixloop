@@ -89,7 +89,7 @@ input[type=password]{font:inherit;border:0;border-radius:99px;padding:12px 18px;
 <section id="pview" aria-label="Creator profile"><div class="inner">
 <button id="pback">▲ Close</button>
 <div id="pcard"><img id="pvAv" class="avatar" alt=""><div><strong id="pvName"></strong><div id="pvBio"></div><div id="pvStats"></div></div></div>
-<div class="row"><button id="pvFol">Follow</button><button id="pvBlock">Block</button></div>
+<div class="row"><button id="pvFol">Follow</button><button id="pvBlock">Block</button><button id="pvDel" hidden>Delete account</button></div>
 <div id="pfeed"></div>
 <p class="muted" id="pempty" hidden>No loops yet.</p>
 </div></section>
@@ -270,11 +270,11 @@ function mk(p,pf){
     like.textContent=(me&&p.likes.some(l=>l.user_id===me.id)?'♥ ':'♡ ')+p.likes.length;
     cm.textContent='Comments ('+p.comments.filter(c=>!blocked.has(c.user_id)).length+')';
     fl.hidden=!me||own();fl.textContent=follows.has(p.user_id)?'Following':'Follow';
-    rp.hidden=bl.hidden=!me||own();del.hidden=!own();q('.cin').hidden=!me;
+    rp.hidden=bl.hidden=!me||own();del.hidden=!(own()||admin());q('.cin').hidden=!me;
     list.textContent='';
     p.comments.filter(c=>!blocked.has(c.user_id)).sort((x,y)=>x.created_at<y.created_at?-1:1).forEach(c=>{
       const d=document.createElement('div');d.textContent=(c.profiles?.username||'Sixloop user')+': '+c.body;
-      if(me&&c.user_id===me.id){const x=document.createElement('button');x.textContent='×';x.setAttribute('aria-label','Delete comment');
+      if(me&&(c.user_id===me.id||admin())){const x=document.createElement('button');x.textContent='×';x.setAttribute('aria-label','Delete comment');
         x.onclick=async()=>{const r=await sb.from('comments').delete().eq('id',c.id);if(r.error)return say(r.error.message);p.comments=p.comments.filter(z=>z.id!==c.id);a.refresh()};d.append(x)}
       list.append(d);
     });
@@ -324,6 +324,22 @@ async function toggleBlock(id,btn){
   say(has?'Unblocked.':'Blocked. You won’t see their loops or comments.');
   render();showProfile();
 }
+function admin(){return !!myProf?.is_founder}
+async function deleteAccount(id,btn){
+  if(!admin()||id===me.id)return;
+  if(btn.dataset.sure!=='1'){btn.dataset.sure='1';btn.textContent='Tap again to delete account';return}
+  btn.dataset.sure='';btn.disabled=true;
+  const ps=await sb.from('posts').select('video_url').eq('user_id',id);
+  const pr=await sb.from('profiles').select('avatar_url').eq('id',id).maybeSingle();
+  const vids=(ps.data||[]).map(x=>x.video_url.split('/videos/')[1]||'').filter(Boolean);
+  if(vids.length)await sb.storage.from('videos').remove(vids);
+  const av0=(pr.data?.avatar_url||'').split('/avatars/')[1];if(av0)await sb.storage.from('avatars').remove([av0]);
+  const r=await sb.rpc('admin_delete_user',{target:id});
+  btn.disabled=false;btn.textContent='Delete account';
+  if(r.error)return say(/admin_delete_user|function/.test(r.error.message)?'Admin tools aren’t set up yet. Run the admin SQL in Supabase.':r.error.message);
+  all=all.filter(p=>p.user_id!==id);follows.delete(id);
+  $('pback').click();render();say('Account deleted.');
+}
 function renderProfileFeed(){
   $('pfeed').textContent='';cards.forEach((c,k)=>{if(k[0]==='p')cards.delete(k)});
   if(!view)return;
@@ -356,10 +372,11 @@ function showProfile(){
   $('pvAv').src=av(pr);$('pvName').textContent=nm(pr);$('pvBio').textContent=pr?.bio||'';
   $('pvStats').textContent=n+' loops · '+vp.followers+' followers';
   $('pvFol').hidden=!me||isMe||blocked.has(view);$('pvFol').textContent=follows.has(view)?'Following':'Follow';
-  $('pvBlock').hidden=!me||isMe;$('pvBlock').textContent=blocked.has(view)?'Unblock':'Block';
+  $('pvBlock').hidden=!me||isMe;$('pvDel').hidden=!(admin()&&!isMe);$('pvBlock').textContent=blocked.has(view)?'Unblock':'Block';
 }
 $('pvFol').onclick=()=>toggleFollow(view);
 $('pvBlock').onclick=()=>toggleBlock(view,$('pvBlock'));
+$('pvDel').onclick=()=>deleteAccount(view,$('pvDel'));
 $('pback').onclick=()=>{
   view=null;vp=null;$('pview').classList.remove('open');document.body.style.overflow='';
   setTimeout(()=>{if(!view)renderProfileFeed()},400);
