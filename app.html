@@ -40,6 +40,7 @@ article p{margin:10px 4px}
 #auth input,#auth .row{width:100%;margin:6px 0}
 input[type=password]{font:inherit;border:0;border-radius:99px;padding:12px 18px;background:var(--card);color:var(--ink);width:100%}
 .on{background:var(--pop)!important;color:#fff!important}
+.stage img{width:100%;height:100%;object-fit:cover;display:block}
 body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
 #pview{position:fixed;inset:0;z-index:8;overflow-y:auto;background:var(--bg);transform:translateY(-100%);visibility:hidden;transition:transform .35s ease,visibility 0s .35s;padding:calc(12px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px))}
 #pview.open{transform:none;visibility:visible;transition:transform .35s ease}
@@ -70,11 +71,12 @@ body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
   </div>
 </section>
 <div class="row"><button id="logout">Log out</button></div>
-<div class="stage"><video id="live" muted playsinline autoplay></video></div>
+<div class="stage"><video id="live" muted playsinline autoplay></video><img id="pvimg" alt="Picture preview" hidden></div>
 <div class="bar"><i id="fill"></i></div>
 <div class="row">
 <button id="rec">Turn on camera</button>
 <label class="btn">Open phone camera<input id="shoot" type="file" accept="video/*" capture="user" hidden></label>
+<label class="btn">Add a picture<input id="pic" type="file" accept="image/*" hidden></label>
 <label class="btn">Add a video<input id="file" type="file" accept="video/*" hidden></label>
 </div>
 <div class="row" id="post" hidden>
@@ -149,11 +151,11 @@ function finish(){cancelAnimationFrame(raf);if(mr&&mr.state!=='inactive')mr.stop
 function loopSix(v,cb){let last=0;v.loop=true;v.ontimeupdate=()=>{const t=v.currentTime;if(t<last-.2&&cb)cb();last=t;if(t>=6)v.currentTime=0}}
 function full(on){if(on&&!$('feed').children.length)return say('Post a loop first, then swipe through your feed.');$('feed').classList.toggle('full',on);$('close').hidden=!on}
 $('watch').onclick=()=>full(true);$('close').onclick=()=>full(false);
-function preview(b){
+function preview(b){clearPic();
   blob=b;const v=$('live');v.srcObject=null;v.src=URL.createObjectURL(b);v.muted=true;loopSix(v);v.play().catch(()=>{});
   $('post').hidden=false;$('save').textContent='Post loop';say('Looking good. Post it?');
 }
-function reset(){
+function reset(){clearPic();
   discard=true;finish();blob=null;used=0;$('fill').style.width=0;$('post').hidden=true;$('cap').value='';
   const v=$('live');v.removeAttribute('src');v.ontimeupdate=null;v.load();v.srcObject=stream||null;
   say('Six seconds. Hold to record, let go to pause.');
@@ -225,8 +227,41 @@ $('saveProfile').onclick=async()=>{
   }catch(e){say(e.code==='23505'&&/username/i.test(e.message||'')?'That username is taken.':'Couldn’t save: '+(e.message||'try again'))}
   $('saveProfile').disabled=false;
 };
+// ---- pictures ----
+let pic=null;
+function clearPic(){pic=null;$('pvimg').hidden=true;$('pvimg').removeAttribute('src');$('live').hidden=false}
+async function toJpeg(file){
+  let bm;
+  try{bm=await createImageBitmap(file,{imageOrientation:'from-image'})}
+  catch(e){bm=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(file)})}
+  const w=bm.width||bm.naturalWidth,h=bm.height||bm.naturalHeight,k=Math.min(1,1080/Math.max(w,h));
+  const c=document.createElement('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);
+  c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+  return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(new Error('conversion failed')),'image/jpeg',.85));
+}
+function showPic(b){
+  reset();pic=b;$('pvimg').src=URL.createObjectURL(b);$('pvimg').hidden=false;$('live').hidden=true;
+  $('post').hidden=false;$('save').textContent='Post picture';say('Looking good. Post it?');
+}
+$('pic').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  if(!f.type.startsWith('image/'))return say('Choose a picture.');
+  try{showPic(await toJpeg(f))}catch(err){say('Couldn’t read that picture. Try a JPG or PNG.')}
+};
+async function postPic(){
+  if(!myProf){$('profileEditor').hidden=false;return say('Create your profile first, then post.')}
+  $('save').disabled=true;$('save').textContent='Posting…';
+  try{
+    const url=await up('pictures',pic,'image/jpeg');
+    const r=await sb.from('posts').insert({caption:$('cap').value.trim(),video_url:url,kind:'image'});
+    if(r.error)throw r.error;
+    reset();say('Posted!');load();
+  }catch(e){say('Couldn’t post: '+(e.message||'try again'))}
+  $('save').disabled=false;$('save').textContent=pic?'Post picture':'Post loop';
+}
 // ---- posting ----
 $('save').onclick=async()=>{
+  if(pic)return postPic();
   if(!blob){if(mr)return finish();return say('No video loaded yet. Tap “Add a video” first.')}
   if(!myProf){$('profileEditor').hidden=false;return say('Create your profile first, then post.')}
   if(blob.size>20*1024*1024)return say('Videos must be under 20 MB.');
@@ -240,7 +275,7 @@ $('save').onclick=async()=>{
   $('save').disabled=false;$('save').textContent='Post loop';
 };
 // ---- feed ----
-const SEL='id,user_id,caption,video_url,created_at,profiles!user_id(username,avatar_url,is_founder),likes(user_id),comments(id,user_id,body,created_at,profiles!user_id(username))';
+const SEL='id,user_id,caption,video_url,kind,created_at,profiles!user_id(username,avatar_url,is_founder),likes(user_id),comments(id,user_id,body,created_at,profiles!user_id(username))';
 let lastLoad=Date.now();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastLoad>60000&&!view&&!$('feed').classList.contains('full'))load()});
 async function load(){lastLoad=Date.now();
@@ -272,7 +307,8 @@ function mk(p,pf){
   const q=x=>a.querySelector(x),v=q('video'),like=q('.lk'),cm=q('.cm'),fl=q('.fl'),snd=q('.sn'),rp=q('.rp'),bl=q('.bl'),del=q('.dl'),box=q('.cbox'),list=q('.clist'),ci=q('.ci');
   const own=()=>me&&p.user_id===me.id;
   q('.authorline').style.cursor='pointer';q('.authorline').onclick=()=>{if(view!==p.user_id)viewProfile(p.user_id)};
-  let n=0;v.src=okUrl(p.video_url)?p.video_url:'';loopSix(v,()=>{n++;q('.count').textContent=n+(n===1?' loop':' loops')});io.observe(v);
+  if(p.kind==='image'){const im=document.createElement('img');im.alt=p.caption||'Picture';im.loading='lazy';im.src=okUrl(p.video_url)?p.video_url:'';v.replaceWith(im);q('.count').hidden=true;snd.hidden=true}
+  else{let n=0;v.src=okUrl(p.video_url)?p.video_url:'';loopSix(v,()=>{n++;q('.count').textContent=n+(n===1?' loop':' loops')});io.observe(v)}
   q('.cap').textContent=p.caption;
   a.refresh=()=>{
     q('.an').textContent=nm(p.profiles);q('.avatar').src=av(p.profiles);
@@ -312,7 +348,7 @@ function mk(p,pf){
   del.onclick=async()=>{
     if(del.textContent==='Delete')return del.textContent='Tap again to delete';
     const r=await sb.from('posts').delete().eq('id',p.id);if(r.error)return say(r.error.message);
-    const path=(p.video_url.split('/videos/')[1]||'');if(path)sb.storage.from('videos').remove([path]);
+    const bk=p.kind==='image'?'pictures':'videos',path=(p.video_url.split('/'+bk+'/')[1]||'');if(path)sb.storage.from(bk).remove([path]);
     all=all.filter(z=>z.id!==p.id);render();if(!$('feed').children.length)full(false);
   };
   cards.set((pf?'p':'f')+p.id,a);a.refresh();return a;
@@ -340,9 +376,11 @@ async function deleteAccount(id,btn){
   if(!admin()||id===me.id)return;
   if(btn.dataset.sure!=='1'){btn.dataset.sure='1';btn.textContent='Tap again to delete account';return}
   btn.dataset.sure='';btn.disabled=true;
-  const ps=await sb.from('posts').select('video_url').eq('user_id',id);
+  const ps=await sb.from('posts').select('video_url,kind').eq('user_id',id);
   const pr=await sb.from('profiles').select('avatar_url').eq('id',id).maybeSingle();
-  const vids=(ps.data||[]).map(x=>x.video_url.split('/videos/')[1]||'').filter(Boolean);
+  const vids=(ps.data||[]).filter(x=>x.kind!=='image').map(x=>x.video_url.split('/videos/')[1]||'').filter(Boolean);
+  const pics=(ps.data||[]).filter(x=>x.kind==='image').map(x=>x.video_url.split('/pictures/')[1]||'').filter(Boolean);
+  if(pics.length)await sb.storage.from('pictures').remove(pics);
   if(vids.length)await sb.storage.from('videos').remove(vids);
   const av0=(pr.data?.avatar_url||'').split('/avatars/')[1];if(av0)await sb.storage.from('avatars').remove([av0]);
   const r=await sb.rpc('admin_delete_user',{target:id});
