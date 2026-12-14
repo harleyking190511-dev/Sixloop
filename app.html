@@ -242,9 +242,13 @@ function syncMirror(){$('live').classList.toggle('mirror',!!$('live').srcObject)
 ['loadedmetadata','emptied'].forEach(ev=>$('live').addEventListener(ev,syncMirror));
 // ---- install as an app ----
 let dip;
-addEventListener('beforeinstallprompt',e=>{e.preventDefault();dip=e;$('install').hidden=false});
-$('install').onclick=async()=>{if(!dip)return;dip.prompt();await dip.userChoice;dip=null;$('install').hidden=true};
-addEventListener('appinstalled',()=>$('install').hidden=true);
+const isApp=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const wasInstalled=()=>{try{return localStorage.getItem('sixloop_installed')==='1'}catch(e){return false}};
+const markInstalled=()=>{try{localStorage.setItem('sixloop_installed','1')}catch(e){}$('install').hidden=true};
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();dip=e;if(!isApp()&&!wasInstalled())$('install').hidden=false});
+$('install').onclick=async()=>{if(!dip)return;dip.prompt();const c=await dip.userChoice;dip=null;$('install').hidden=true;if(c&&c.outcome==='accepted')markInstalled()};
+addEventListener('appinstalled',markInstalled);
+if(isApp())markInstalled();
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 // ---- camera off ----
 function stopCamera(){
