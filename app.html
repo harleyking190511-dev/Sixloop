@@ -80,7 +80,8 @@ body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
     <p class="muted">Usernames are 3–24 letters, numbers or underscores. “cyc_cyan” is reserved for the founder.</p>
   </div>
 </section>
-<div class="row"><button id="logout">Log out</button></div>
+<div class="row"><button id="logout">Log out</button><button id="fbtn">Following (0)</button></div>
+<div id="fpanel" hidden style="margin:8px 0"></div>
 <div class="stage"><video id="live" muted playsinline autoplay></video><img id="pvimg" alt="Picture preview" hidden></div>
 <div class="bar"><i id="fill"></i></div>
 <div class="row">
@@ -325,7 +326,7 @@ async function load(){lastLoad=Date.now();
   if(r.error)return say('Couldn’t load the feed: '+r.error.message);
   all=r.data;
   if(me){
-    const f=await sb.from('follows').select('followee').eq('follower',me.id);follows=new Set((f.data||[]).map(x=>x.followee));
+    const f=await sb.from('follows').select('followee').eq('follower',me.id);follows=new Set((f.data||[]).map(x=>x.followee));$('fbtn').textContent='Following ('+follows.size+')';
     const b=await sb.from('blocks').select('blocked').eq('blocker',me.id);blocked=new Set((b.data||[]).map(x=>x.blocked));
   }else{follows=new Set();blocked=new Set()}
   render();if(view)loadProfile();
@@ -399,6 +400,7 @@ async function toggleFollow(id){
   const r=has?await sb.from('follows').delete().eq('follower',me.id).eq('followee',id):await sb.from('follows').insert({followee:id});
   if(r.error)return say(r.error.message);
   has?follows.delete(id):follows.add(id);
+  $('fbtn').textContent='Following ('+follows.size+')';
   if(vp&&view===id)vp.followers+=has?-1:1;
   cards.forEach(c=>c.refresh());showProfile();
 }
@@ -408,10 +410,28 @@ async function toggleBlock(id,btn){
   if(btn)btn.dataset.sure='';
   const r=has?await sb.from('blocks').delete().eq('blocker',me.id).eq('blocked',id):await sb.from('blocks').insert({blocked:id});
   if(r.error)return say(/blocks/.test(r.error.message)?'Blocking isn’t set up yet. Run the blocks SQL in Supabase.':r.error.message);
-  if(has)blocked.delete(id);else{blocked.add(id);if(follows.has(id)){follows.delete(id);sb.from('follows').delete().eq('follower',me.id).eq('followee',id).then(()=>{})}}
+  if(has)blocked.delete(id);else{blocked.add(id);if(follows.has(id)){follows.delete(id);$('fbtn').textContent='Following ('+follows.size+')';sb.from('follows').delete().eq('follower',me.id).eq('followee',id).then(()=>{})}}
   say(has?'Unblocked.':'Blocked. You won’t see their loops or comments.');
   render();showProfile();
 }
+async function renderFollowing(){
+  const box=$('fpanel');box.textContent='';
+  const ids=[...follows];$('fbtn').textContent='Following ('+ids.length+')';
+  if(!ids.length){const d=document.createElement('div');d.className='muted';d.textContent='You aren’t following anyone yet. Tap a creator’s name on a loop, then tap Follow.';box.append(d);return}
+  const r=await sb.from('profiles').select('id,username,avatar_url,is_founder').in('id',ids);
+  if(r.error)return say(r.error.message);
+  (r.data||[]).sort((a,b)=>(a.username||'').localeCompare(b.username||'')).forEach(pr=>{
+    const row=document.createElement('div');row.className='authorline';row.style.cssText='justify-content:space-between;margin:6px 0';
+    const left=document.createElement('div');left.className='authorline';left.style.cssText='margin:0;cursor:pointer;flex:1';
+    const im=document.createElement('img');im.className='avatar';im.alt='';im.src=av(pr);
+    const n=document.createElement('span');n.textContent=nm(pr);
+    left.append(im,n);left.onclick=()=>viewProfile(pr.id);
+    const un=document.createElement('button');un.textContent='Unfollow';
+    un.onclick=async()=>{await toggleFollow(pr.id);renderFollowing()};
+    row.append(left,un);box.append(row);
+  });
+}
+$('fbtn').onclick=()=>{const b=$('fpanel');b.hidden=!b.hidden;if(!b.hidden)renderFollowing()};
 function admin(){return !!myProf?.is_founder}
 async function deleteAccount(id,btn){
   if(!admin()||id===me.id)return;
