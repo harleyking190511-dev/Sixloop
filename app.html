@@ -46,6 +46,9 @@ article p{margin:10px 4px}
 #auth input,#auth .row{width:100%;margin:6px 0}
 input[type=password]{font:inherit;border:0;border-radius:99px;padding:12px 18px;background:var(--card);color:var(--ink);width:100%}
 .on{background:var(--pop)!important;color:#fff!important}
+body.out #search,body.out #sres{display:none}
+body.searching #feed,body.searching #tabs,body.searching #empty{display:none}
+.shead{margin:12px 4px 6px;font-weight:800}
 #snow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 main{position:relative;z-index:1}
 #xmas{text-align:center;margin:0 0 12px;padding:10px 14px;border-radius:99px;background:linear-gradient(90deg,#3b0a6b,#8a00ff);border:1px solid #ff4d6d;font-weight:800}
@@ -54,7 +57,6 @@ body.festive .hatwrap::after{content:'';position:absolute;top:-42%;left:14%;widt
 body.festive .authorline .hatwrap{margin-top:10px}
 body.festive .profile-head{padding-top:12px}
 body.festive #pcard{padding-top:14px}
-html,body{overscroll-behavior-y:none}
 #live.mirror{transform:scaleX(-1)}
 .stage img{width:100%;height:100%;object-fit:cover;display:block}
 body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
@@ -73,6 +75,12 @@ body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
 <div id="xmas" hidden role="timer" aria-live="off"><span id="xmasText"></span></div>
 <div class="row" style="justify-content:center;margin-bottom:8px"><button id="install" hidden>Install Sixloop</button><button id="fest" hidden>❄ Festive: on</button></div>
 <div id="iosHint" class="muted" hidden style="text-align:center;margin:0 0 12px"><div>On iPhone: tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.</div><button id="iosHide" style="margin-top:8px">Got it</button></div>
+<div id="search" class="row" style="margin:0 0 12px"><input type="text" id="q" maxlength="60" placeholder="Search people or loops" aria-label="Search people or loops" autocomplete="off" enterkeyhint="search"></div>
+<section id="sres" hidden>
+<div id="sppl"></div>
+<div id="slps"></div>
+<p class="muted" id="snone" hidden>No matches.</p>
+</section>
 <section id="auth" class="profile" hidden>
 <strong>Sign up or log in to watch loops</strong>
 <input type="text" id="email" inputmode="email" autocomplete="email" placeholder="Email" aria-label="Email">
@@ -118,9 +126,11 @@ body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
 <div id="pfeed"></div>
 <p class="muted" id="pempty" hidden>No loops yet.</p>
 </div></section>
+<button id="upd" hidden style="position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:30;background:var(--pop);color:#fff;font-weight:800">New version ready: tap to update</button>
 <p id="msg" role="status"></p>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
 <script>
+const APP_VERSION='2026-12-19-xmas1';
 const SB_URL='https://cjaxfwgjegoazpkxszmp.supabase.co',SB_KEY='sb_publishable_AmnKRTgOzqJfas3ZazWnzQ_wWqXIWgf';
 const sb=supabase.createClient(SB_URL,SB_KEY);
 const $=id=>document.getElementById(id),MAX=6000;
@@ -204,7 +214,7 @@ async function setUser(u){
   const uid=u?.id||null;if(started&&uid===lastUid)return;started=true;lastUid=uid;
   me=u;myProf=null;follows=new Set();
   $('auth').hidden=!!u;$('app').hidden=!u;document.body.classList.toggle('out',!u);
-  if(!u){view=null;vp=null;$('pview').classList.remove('open');document.body.style.overflow='';full(false);stopCamera()}
+  if(!u){view=null;vp=null;$('pview').classList.remove('open');document.body.style.overflow='';full(false);stopCamera();$('q').value='';runSearch()}
   if(u){
     const r=await sb.from('profiles').select('*').eq('id',u.id).maybeSingle();
     myProf=r.data;if(r.error)say('Couldn’t load your profile: '+r.error.message);
@@ -252,6 +262,52 @@ $('saveProfile').onclick=async()=>{
 // ---- mirror the live selfie view (recordings stay unmirrored) ----
 function syncMirror(){$('live').classList.toggle('mirror',!!$('live').srcObject)}
 ['loadedmetadata','emptied'].forEach(ev=>$('live').addEventListener(ev,syncMirror));
+// ---- search people (by username) and loops (by caption) ----
+let sTimer,sTok=0;
+const escLike=t=>t.replace(/[\\%_]/g,'\\$&');
+function shead(t){const h=document.createElement('div');h.className='shead';h.textContent=t;return h}
+function personRow(pr){
+  const row=document.createElement('div');row.className='authorline';row.style.cssText='justify-content:space-between;margin:6px 0';
+  const left=document.createElement('div');left.className='authorline';left.style.cssText='margin:0;cursor:pointer;flex:1';
+  const im=document.createElement('img');im.className='avatar';im.alt='';im.src=av(pr);
+  const col=document.createElement('div');const n=document.createElement('strong');n.textContent=nm(pr);col.append(n);
+  if(pr.bio){const b=document.createElement('div');b.className='muted';b.textContent=pr.bio;col.append(b)}
+  left.append(im,col);left.onclick=()=>viewProfile(pr.id);row.append(left);
+  if(me&&pr.id!==me.id){const f=document.createElement('button');f.textContent=follows.has(pr.id)?'Following':'Follow';f.onclick=async()=>{await toggleFollow(pr.id);f.textContent=follows.has(pr.id)?'Following':'Follow'};row.append(f)}
+  return row;
+}
+async function runSearch(){
+  const raw=$('q').value.trim(),tok=++sTok;
+  document.body.classList.toggle('searching',!!raw&&!!me);$('sres').hidden=!raw||!me;
+  cards.forEach((c,k)=>{if(k[0]==='s')cards.delete(k)});
+  $('sppl').textContent='';$('slps').textContent='';
+  if(!raw||!me){$('snone').hidden=true;return}
+  const pat='%'+escLike(raw.replace(/^@/,''))+'%';
+  const [pp,ps]=await Promise.all([
+    sb.from('profiles').select('id,username,bio,avatar_url,is_founder').ilike('username',pat).limit(10),
+    sb.from('posts').select(SEL).ilike('caption',pat).order('created_at',{ascending:false}).limit(20)]);
+  if(tok!==sTok)return;
+  if(pp.error||ps.error)say('Search problem: '+(pp.error||ps.error).message);
+  const people=(pp.data||[]).filter(x=>!blocked.has(x.id));
+  const loops=(ps.data||[]).filter(x=>!blocked.has(x.user_id)).map(x=>all.find(a=>a.id===x.id)||x);
+  if(people.length){$('sppl').append(shead('People'));people.forEach(x=>$('sppl').append(personRow(x)))}
+  if(loops.length){$('slps').append(shead('Loops'));loops.forEach(x=>$('slps').append(mk(x,'s')))}
+  $('snone').hidden=people.length>0||loops.length>0;
+}
+$('q').oninput=()=>{clearTimeout(sTimer);sTimer=setTimeout(runSearch,300)};
+// ---- tell the app when a newer version has been uploaded ----
+let lastCheck=0;
+async function checkUpdate(){
+  lastCheck=Date.now();
+  try{
+    const res=await fetch('app.html?cb='+Date.now(),{cache:'no-store'});if(!res.ok)return;
+    const m=(await res.text()).match(new RegExp('APP_VERSION'+"='([^']+)'"));
+    if(m&&m[1]!==APP_VERSION)$('upd').hidden=false;
+  }catch(e){}
+}
+$('upd').onclick=()=>location.replace(location.pathname+'?v='+Date.now());
+setTimeout(checkUpdate,2500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastCheck>60000)checkUpdate()});
 // ---- install as an app ----
 let dip;
 const isApp=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
@@ -447,9 +503,9 @@ function mk(p,pf){
     if(del.textContent==='Delete')return del.textContent='Tap again to delete';
     const r=await sb.from('posts').delete().eq('id',p.id);if(r.error)return say(r.error.message);
     const bk=p.kind==='image'?'pictures':'videos',path=(p.video_url.split('/'+bk+'/')[1]||'');if(path)sb.storage.from(bk).remove([path]);
-    all=all.filter(z=>z.id!==p.id);render();if(!$('feed').children.length)full(false);
+    all=all.filter(z=>z.id!==p.id);a.remove();render();if(!$('feed').children.length)full(false);
   };
-  cards.set((pf?'p':'f')+p.id,a);a.refresh();return a;
+  cards.set((pf==='s'?'s':pf?'p':'f')+p.id,a);a.refresh();return a;
 }
 async function toggleFollow(id){
   if(!need())return;const has=follows.has(id);
