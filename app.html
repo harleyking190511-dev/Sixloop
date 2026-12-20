@@ -46,6 +46,10 @@ article p{margin:10px 4px}
 #auth input,#auth .row{width:100%;margin:6px 0}
 input[type=password]{font:inherit;border:0;border-radius:99px;padding:12px 18px;background:var(--card);color:var(--ink);width:100%}
 .on{background:var(--pop)!important;color:#fff!important}
+.vbadge{display:inline-block;width:1.05em;height:1.05em;margin-left:.3em;vertical-align:-.17em;background:center/contain no-repeat}
+.vbadge.founder{background-image:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%2711%27 fill=%27%231e90ff%27/%3E%3Cpath d=%27M7 12.5l3.2 3.2L17 9%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272.4%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E")}
+.vbadge.creator{background-image:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%2711%27 fill=%27%239b4dff%27/%3E%3Cpath d=%27M7 12.5l3.2 3.2L17 9%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272.4%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E")}
+#profileVerified.creator{background:#9b4dff!important}
 body.out #search,body.out #sres{display:none}
 body.searching #feed,body.searching #tabs,body.searching #empty{display:none}
 .shead{margin:12px 4px 6px;font-weight:800}
@@ -142,6 +146,13 @@ let me=null,myProf=null,tab='all',all=[],follows=new Set(),pendingAv=null;const 
 const okUrl=u=>typeof u==='string'&&u.startsWith(SB_URL+'/storage/v1/object/public/');
 const av=pr=>okUrl(pr?.avatar_url)?pr.avatar_url:(pr?.is_founder?CREATOR_AVATAR:NOAV);
 const nm=pr=>(pr?.username||'Sixloop user')+(pr?.is_founder?' ✓ FOUNDER':'');
+function setName(el,pr){
+  el.textContent=pr?.username||'Sixloop user';
+  const k=pr?.is_founder?'founder':pr?.is_creator?'creator':'';
+  if(!k)return;
+  const b=document.createElement('span');b.className='vbadge '+k;b.setAttribute('role','img');
+  const t=k==='founder'?'Verified founder':'Verified creator';b.setAttribute('aria-label',t);b.title=t;el.append(b);
+}
 const EXT={'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
 async function up(bucket,file,type){
   const path=me.id+'/'+Date.now()+'.'+(EXT[type]||'bin');
@@ -205,7 +216,11 @@ function renderProfile(){
   const pr=myProf;
   $('profileName').textContent=pr?.username||'New Sixloop user';
   $('profileBio').textContent=pr?.bio||'Choose a username to finish signing up.';
-  $('profileVerified').hidden=$('founderLabel').hidden=!pr?.is_founder;
+  const tier=pr?.is_founder?'founder':pr?.is_creator?'creator':'';
+  $('profileVerified').hidden=$('founderLabel').hidden=!tier;
+  $('profileVerified').classList.toggle('creator',tier==='creator');
+  $('profileVerified').setAttribute('aria-label',tier==='creator'?'Verified creator':'Verified founder');
+  $('founderLabel').textContent=tier==='creator'?'CREATOR':'FOUNDER';
   $('profileAvatar').src=av(pr);
   $('editProfile').textContent=pr?'Edit profile':'Create profile';
 }
@@ -270,7 +285,7 @@ function personRow(pr){
   const row=document.createElement('div');row.className='authorline';row.style.cssText='justify-content:space-between;margin:6px 0';
   const left=document.createElement('div');left.className='authorline';left.style.cssText='margin:0;cursor:pointer;flex:1';
   const im=document.createElement('img');im.className='avatar';im.alt='';im.src=av(pr);
-  const col=document.createElement('div');const n=document.createElement('strong');n.textContent=nm(pr);col.append(n);
+  const col=document.createElement('div');const n=document.createElement('strong');setName(n,pr);col.append(n);
   if(pr.bio){const b=document.createElement('div');b.className='muted';b.textContent=pr.bio;col.append(b)}
   left.append(im,col);left.onclick=()=>viewProfile(pr.id);row.append(left);
   if(me&&pr.id!==me.id){const f=document.createElement('button');f.textContent=follows.has(pr.id)?'Following':'Follow';f.onclick=async()=>{await toggleFollow(pr.id);f.textContent=follows.has(pr.id)?'Following':'Follow'};row.append(f)}
@@ -284,7 +299,7 @@ async function runSearch(){
   if(!raw||!me){$('snone').hidden=true;return}
   const pat='%'+escLike(raw.replace(/^@/,''))+'%';
   const [pp,ps]=await Promise.all([
-    sb.from('profiles').select('id,username,bio,avatar_url,is_founder').ilike('username',pat).limit(10),
+    sb.from('profiles').select('id,username,bio,avatar_url,is_founder,is_creator').ilike('username',pat).limit(10),
     sb.from('posts').select(SEL).ilike('caption',pat).order('created_at',{ascending:false}).limit(20)]);
   if(tok!==sTok)return;
   if(pp.error||ps.error)say('Search problem: '+(pp.error||ps.error).message);
@@ -429,7 +444,7 @@ $('save').onclick=async()=>{
   $('save').disabled=false;$('save').textContent='Post loop';
 };
 // ---- feed ----
-const SEL='id,user_id,caption,video_url,kind,created_at,profiles!user_id(username,avatar_url,is_founder),likes(user_id),comments(id,user_id,body,created_at,profiles!user_id(username))';
+const SEL='id,user_id,caption,video_url,kind,created_at,profiles!user_id(username,avatar_url,is_founder,is_creator),likes(user_id),comments(id,user_id,body,created_at,profiles!user_id(username,is_founder,is_creator))';
 let lastLoad=Date.now();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastLoad>60000&&!view&&!$('feed').classList.contains('full'))load()});
 async function load(){lastLoad=Date.now();
@@ -465,14 +480,14 @@ function mk(p,pf){
   else{let n=0;v.src=okUrl(p.video_url)?p.video_url:'';loopSix(v,()=>{n++;q('.count').textContent=n+(n===1?' loop':' loops')});io.observe(v)}
   q('.cap').textContent=p.caption;
   a.refresh=()=>{
-    q('.an').textContent=nm(p.profiles);q('.avatar').src=av(p.profiles);
+    setName(q('.an'),p.profiles);q('.avatar').src=av(p.profiles);
     like.textContent=(me&&p.likes.some(l=>l.user_id===me.id)?'♥ ':'♡ ')+p.likes.length;
     cm.textContent='Comments ('+p.comments.filter(c=>!blocked.has(c.user_id)).length+')';
     fl.hidden=!me||own();fl.textContent=follows.has(p.user_id)?'Following':'Follow';
     rp.hidden=bl.hidden=!me||own();del.hidden=!(own()||admin());q('.cin').hidden=!me;
     list.textContent='';
     p.comments.filter(c=>!blocked.has(c.user_id)).sort((x,y)=>x.created_at<y.created_at?-1:1).forEach(c=>{
-      const d=document.createElement('div');d.textContent=(c.profiles?.username||'Sixloop user')+': '+c.body;
+      const d=document.createElement('div'),who=document.createElement('strong');setName(who,c.profiles);d.append(who,': '+c.body);
       if(me&&(c.user_id===me.id||admin())){const x=document.createElement('button');x.textContent='×';x.setAttribute('aria-label','Delete comment');
         x.onclick=async()=>{const r=await sb.from('comments').delete().eq('id',c.id);if(r.error)return say(r.error.message);p.comments=p.comments.filter(z=>z.id!==c.id);a.refresh()};d.append(x)}
       list.append(d);
@@ -490,7 +505,7 @@ function mk(p,pf){
   q('.cs').onclick=async()=>{
     if(!need()||a.cs)return;const t=ci.value.trim();if(!t)return;a.cs=1;try{
     if(!myProf)return say('Create your profile first, then comment.');
-    const r=await sb.from('comments').insert({post_id:p.id,body:t}).select('id,user_id,body,created_at,profiles!user_id(username)').single();
+    const r=await sb.from('comments').insert({post_id:p.id,body:t}).select('id,user_id,body,created_at,profiles!user_id(username,is_founder,is_creator)').single();
     if(r.error)return say(r.error.message);
     p.comments.push(r.data);ci.value='';a.refresh();
     }finally{a.cs=0}
@@ -530,13 +545,13 @@ async function renderFollowing(){
   const box=$('fpanel');box.textContent='';
   const ids=[...follows];$('fbtn').textContent='Following ('+ids.length+')';
   if(!ids.length){const d=document.createElement('div');d.className='muted';d.textContent='You aren’t following anyone yet. Tap a creator’s name on a loop, then tap Follow.';box.append(d);return}
-  const r=await sb.from('profiles').select('id,username,avatar_url,is_founder').in('id',ids);
+  const r=await sb.from('profiles').select('id,username,avatar_url,is_founder,is_creator').in('id',ids);
   if(r.error)return say(r.error.message);
   (r.data||[]).sort((a,b)=>(a.username||'').localeCompare(b.username||'')).forEach(pr=>{
     const row=document.createElement('div');row.className='authorline';row.style.cssText='justify-content:space-between;margin:6px 0';
     const left=document.createElement('div');left.className='authorline';left.style.cssText='margin:0;cursor:pointer;flex:1';
     const im=document.createElement('img');im.className='avatar';im.alt='';im.src=av(pr);
-    const n=document.createElement('span');n.textContent=nm(pr);
+    const n=document.createElement('span');setName(n,pr);
     left.append(im,n);left.onclick=()=>viewProfile(pr.id);
     const un=document.createElement('button');un.textContent='Unfollow';
     un.onclick=async()=>{await toggleFollow(pr.id);renderFollowing()};
@@ -591,7 +606,7 @@ function showProfile(){
   $('pempty').textContent=blocked.has(view)?'You blocked this user.':'No loops yet.';
   if(!vp){$('pvName').textContent='Loading…';$('pvBio').textContent='';$('pvStats').textContent='';$('pvAv').src=NOAV;return}
   const pr=vp.pr,n=all.filter(p=>p.user_id===view).length,isMe=me&&view===me.id;
-  $('pvAv').src=av(pr);$('pvName').textContent=nm(pr);$('pvBio').textContent=pr?.bio||'';
+  $('pvAv').src=av(pr);setName($('pvName'),pr);$('pvBio').textContent=pr?.bio||'';
   $('pvStats').textContent=n+' loops · '+vp.followers+' followers';
   $('pvFol').hidden=!me||isMe||blocked.has(view);$('pvFol').textContent=follows.has(view)?'Following':'Follow';
   $('pvBlock').hidden=!me||isMe;$('pvDel').hidden=!(admin()&&!isMe);$('pvBlock').textContent=blocked.has(view)?'Unblock':'Block';
