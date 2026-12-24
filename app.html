@@ -127,7 +127,7 @@ body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
 <section id="pview" aria-label="Creator profile"><div class="inner">
 <button id="pback">▲ Close</button>
 <div id="pcard"><img id="pvAv" class="avatar" alt=""><div><strong id="pvName"></strong><div id="pvBio"></div><div id="pvStats"></div></div></div>
-<div class="row"><button id="pvFol">Follow</button><button id="pvBlock">Block</button><button id="pvDel" hidden>Delete account</button></div>
+<div class="row"><button id="pvFol">Follow</button><button id="pvBlock">Block</button><button id="pvCreator" hidden>Give creator badge</button><button id="pvDel" hidden>Delete account</button></div>
 <div id="pfeed"></div>
 <p class="muted" id="pempty" hidden>No loops yet.</p>
 </div></section>
@@ -135,7 +135,7 @@ body.out #tabs,body.out #feed,body.out #empty,body.out #close{display:none}
 <p id="msg" role="status"></p>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
 <script>
-const APP_VERSION='2026-12-23-likes';
+const APP_VERSION='2026-12-23-badgetool';
 const SB_URL='https://cjaxfwgjegoazpkxszmp.supabase.co',SB_KEY='sb_publishable_AmnKRTgOzqJfas3ZazWnzQ_wWqXIWgf';
 const sb=supabase.createClient(SB_URL,SB_KEY);
 const $=id=>document.getElementById(id),MAX=6000;
@@ -626,11 +626,24 @@ function showProfile(){
   $('pvAv').src=av(pr);setName($('pvName'),pr);$('pvBio').textContent=pr?.bio||'';
   $('pvStats').textContent=n+' loops · '+vp.followers+' followers';
   $('pvFol').hidden=!me||isMe||blocked.has(view);$('pvFol').textContent=follows.has(view)?'Following':'Follow';
-  $('pvBlock').hidden=!me||isMe;$('pvDel').hidden=!(admin()&&!isMe);$('pvBlock').textContent=blocked.has(view)?'Unblock':'Block';
+  $('pvBlock').hidden=!me||isMe;$('pvDel').hidden=!(admin()&&!isMe);
+  $('pvCreator').hidden=!(admin()&&!isMe&&!pr?.is_founder);$('pvCreator').textContent=pr?.is_creator?'Remove creator badge':'Give creator badge';$('pvBlock').textContent=blocked.has(view)?'Unblock':'Block';
 }
 $('pvFol').onclick=()=>toggleFollow(view);
 $('pvBlock').onclick=()=>toggleBlock(view,$('pvBlock'));
 $('pvDel').onclick=()=>deleteAccount(view,$('pvDel'));
+$('pvCreator').onclick=()=>toggleCreator();
+async function toggleCreator(){
+  const id=view;if(!admin()||!id||!vp||!vp.pr||id===me.id)return;
+  const on=!vp.pr.is_creator,btn=$('pvCreator');btn.disabled=true;
+  const r=await sb.rpc('admin_set_creator',{target:id,val:on});
+  btn.disabled=false;
+  if(r.error)return say(/admin_set_creator|function/.test(r.error.message)?'Badge tool isn’t set up yet. Run the badge SQL in Supabase.':r.error.message);
+  vp.pr.is_creator=on;if(profCache[id])profCache[id].is_creator=on;
+  all.forEach(x=>{if(x.user_id===id&&x.profiles)x.profiles.is_creator=on;(x.comments||[]).forEach(c=>{if(c.user_id===id&&c.profiles)c.profiles.is_creator=on})});
+  cards.forEach(c=>c.refresh());showProfile();
+  say(on?'Creator badge given.':'Creator badge removed.');
+}
 $('pback').onclick=()=>{
   view=null;vp=null;$('pview').classList.remove('open');document.body.style.overflow='';
   setTimeout(()=>{if(!view)renderProfileFeed()},400);
